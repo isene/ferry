@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 (2026-12-25)
+
+- `ferry add <path> [name]` adds a folder; a running ferry starts again by
+  itself when its settings change.
+- Devices with the full key share the list of folders, sealed. A device with
+  `new_folders <dir>` joins a folder another device adds, as `<dir>/<name>`;
+  the folders a device starts with still come from its own settings.
+
 ## 0.2.0 (2026-12-25)
 
 - Each folder has its own key, made from the one key. `ferry key <folder>`

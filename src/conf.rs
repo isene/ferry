@@ -47,7 +47,13 @@ pub struct Conf {
     pub folders: Vec<(String, PathBuf)>,
     pub ping_minutes: u64,
     pub keep_days: u64,
+    /// Where a folder another device adds is made here, by itself.
+    pub new_folders: Option<PathBuf>,
 }
+
+/// The folder every device with the full key shares, to tell the others
+/// which folders exist. Its files are named after the folders.
+pub const SHARED: &str = "ferry";
 
 /// A folder name is the same on every device and names the folder on the
 /// relay, so it is kept to plain letters.
@@ -67,6 +73,7 @@ impl Conf {
             folders: Vec::new(),
             ping_minutes: 15,
             keep_days: 30,
+            new_folders: None,
         };
         for (k, v) in read_lines(&path)? {
             match k.as_str() {
@@ -75,12 +82,16 @@ impl Conf {
                 "device" => c.device = v,
                 "ping_minutes" => c.ping_minutes = v.parse().unwrap_or(15).max(1),
                 "keep_days" => c.keep_days = v.parse().unwrap_or(30),
+                "new_folders" => c.new_folders = Some(expand(&v)),
                 "folder" => {
                     let (name, p) = v
                         .split_once(char::is_whitespace)
                         .ok_or(format!("a folder line needs a name and a path: {v}"))?;
                     if !good_name(name) {
                         return Err(format!("folder names use letters, digits, . _ and -: {name}"));
+                    }
+                    if name == SHARED {
+                        return Err(format!("the folder name {SHARED} is ferry's own"));
                     }
                     c.folders.push((name.to_string(), expand(p.trim())));
                 }
@@ -92,6 +103,37 @@ impl Conf {
         }
         Ok(c)
     }
+}
+
+/// Add a folder line to ~/.ferry/config, making the folder if it is not
+/// there. A running ferry sees the change and starts again with it.
+pub fn add_folder(name: &str, path: &Path) -> Result<(), String> {
+    if !good_name(name) || name == SHARED {
+        return Err(format!("not a folder name: {name} (letters, digits, . _ and -)"));
+    }
+    let c = Conf::load()?;
+    if let Some((_, p)) = c.folders.iter().find(|(n, _)| n == name) {
+        return Err(format!("folder {name} is already set: {}", p.display()));
+    }
+    fs::create_dir_all(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut f = fs::OpenOptions::new().append(true).open(home().join("config")).map_err(|e| e.to_string())?;
+    use std::io::Write;
+    writeln!(f, "folder {name} {}", path.display()).map_err(|e| e.to_string())
+}
+
+/// `ferry add <path> [name]`: sync one more folder. The name is the
+/// folder's own name without a leading dot unless given.
+pub fn add(args: &[String]) -> Result<(), String> {
+    let p = args.first().ok_or("usage: ferry add <path> [name]")?;
+    let path = std::path::absolute(expand(p)).map_err(|e| e.to_string())?;
+    let name = match args.get(1) {
+        Some(n) => n.clone(),
+        None => path.file_name().map(|n| n.to_string_lossy().trim_start_matches('.').to_string()).unwrap_or_default(),
+    };
+    add_folder(&name, &path)?;
+    println!("Added folder {name}: {}", path.display());
+    println!("A device with new_folders in its settings joins it by itself; on any other: ferry add <path> {name}");
+    Ok(())
 }
 
 /// This machine's name, the default device name.
@@ -137,6 +179,7 @@ relay wss://example.org/ferry
 token PASTE-THE-TOKEN-HERE
 # device laptop
 # folder notes ~/.notes
+# new_folders ~/Sync    where a folder another device adds is made, by itself
 ";
 
 /// `ferry init`: make the key and a config to fill in.

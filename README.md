@@ -87,6 +87,24 @@ folder tasks ~/.tasks
 
 `ferry status` shows each folder with its file count and last change.
 
+### Adding a folder
+
+```bash
+ferry add ~/Music            # the name is "Music"; ferry add ~/.notes gives "notes"
+```
+
+The running ferry starts again with the new folder. A device with a
+`new_folders` line in its settings joins it by itself, as a folder of the
+same name in that place:
+
+```
+new_folders ~/Sync
+```
+
+Any other device logs the new folder's name; `ferry add <path> <name>` there
+syncs it. The list of folders travels sealed like every file, in a folder of
+ferry's own (`~/.ferry/shared`).
+
 ### A device that may read only some folders
 
 A server that makes or uses the files of one folder needs that folder and no

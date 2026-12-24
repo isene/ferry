@@ -39,6 +39,9 @@ pub struct Watch {
     wds: HashMap<i32, (usize, String)>,
 }
 
+/// The folder number given to the settings folder's watch.
+pub const SETTINGS: usize = usize::MAX;
+
 /// One change seen: which folder, and the relative path that changed.
 pub struct Seen {
     pub folder: usize,
@@ -75,6 +78,16 @@ impl Watch {
         }
     }
 
+    /// Watch the settings folder for a new config file; only writes that
+    /// finish count, so the device's own state files cost one wake each.
+    pub fn add_settings(&mut self, dir: &Path) {
+        let Ok(c) = CString::new(dir.as_os_str().as_bytes()) else { return };
+        let wd = unsafe { libc::inotify_add_watch(self.fd, c.as_ptr(), libc::IN_CLOSE_WRITE | libc::IN_MOVED_TO) };
+        if wd >= 0 {
+            self.wds.insert(wd, (SETTINGS, String::new()));
+        }
+    }
+
     /// Read what has changed. Returns true when the kernel dropped events
     /// (too many at once), which means every folder must be looked at again.
     pub fn read(&mut self, roots: &[PathBuf], out: &mut Vec<Seen>) -> bool {
@@ -107,7 +120,7 @@ impl Watch {
                 }
                 let path = if dir.is_empty() { name } else { format!("{dir}/{name}") };
                 let is_dir = ev.mask & libc::IN_ISDIR != 0;
-                if is_dir && ev.mask & (libc::IN_CREATE | libc::IN_MOVED_TO) != 0 {
+                if is_dir && folder != SETTINGS && ev.mask & (libc::IN_CREATE | libc::IN_MOVED_TO) != 0 {
                     self.add_tree(folder, &roots[folder], &path);
                 }
                 out.push(Seen { folder, path });

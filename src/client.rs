@@ -307,6 +307,10 @@ struct Client {
     deadline: Option<Instant>,
     last_heard: Instant,
     last_save: Instant,
+    /// The config file changed: start again with it.
+    restart: bool,
+    /// A file came into the shared folder: look for folders to join.
+    check_join: bool,
 }
 
 fn take_pid() -> Result<(), String> {
@@ -344,17 +348,38 @@ pub fn print_key(name: Option<&String>) -> Result<(), String> {
     Ok(())
 }
 
-/// `ferry`: sync until stopped.
+/// `ferry`: sync until stopped, starting again when the settings change.
 pub fn run() -> Result<(), String> {
-    let conf = Conf::load()?;
+    take_pid()?;
+    loop {
+        run_once()?;
+        crate::log("the settings changed: starting again");
+    }
+}
+
+fn run_once() -> Result<(), String> {
+    let mut conf = Conf::load()?;
     if conf.folders.is_empty() {
         return Err("no folders in the settings yet".into());
     }
-    take_pid()?;
     private_dir(&home().join("state"))?;
+    // With the full key, a device also shares the list of folders, one
+    // file per folder, so the others can join a new one by themselves.
+    if home().join("key").exists() {
+        let shared = home().join("shared");
+        private_dir(&shared)?;
+        for (name, _) in &conf.folders {
+            let f = shared.join(name);
+            if !f.exists() {
+                fs::write(&f, format!("{name}\n")).map_err(|e| format!("{}: {e}", f.display()))?;
+            }
+        }
+        conf.folders.push((crate::conf::SHARED.to_string(), shared));
+    }
     prune_trash(conf.keep_days);
     let mut folds = Vec::new();
     let mut watch = Watch::new()?;
+    watch.add_settings(&home());
     for (i, (name, root)) in conf.folders.iter().enumerate() {
         if !root.is_dir() {
             return Err(format!("folder {name}: {} is not a folder", root.display()));
@@ -389,6 +414,8 @@ pub fn run() -> Result<(), String> {
         deadline: None,
         last_heard: Instant::now(),
         last_save: Instant::now(),
+        restart: false,
+        check_join: false,
     };
     crate::log(&format!("ferry {} with {} folders", env!("CARGO_PKG_VERSION"), c.folds.len()));
     let mut backoff = 5;
@@ -405,13 +432,62 @@ pub fn run() -> Result<(), String> {
             Err(e) => crate::log(&format!("cannot reach the relay: {e}")),
         }
         c.save(true);
+        if c.restart {
+            return Ok(());
+        }
         c.reset();
         c.wait(Duration::from_secs(backoff));
+        if c.restart {
+            c.save(true);
+            return Ok(());
+        }
         backoff = (backoff * 2).min(600);
     }
 }
 
 impl Client {
+    /// Join the folders another device added since this one last looked.
+    /// The first look only notes what is there: the folders a device
+    /// starts with come from its own settings, never from the list.
+    fn join_new(&mut self) {
+        let Some(fi) = self.folds.iter().position(|f| f.name == crate::conf::SHARED) else { return };
+        if !self.folds[fi].ready || self.want.iter().any(|w| w.0 == fi) || self.inflight.keys().any(|k| k.0 == fi) {
+            return;
+        }
+        self.check_join = false;
+        let mut listed: Vec<String> = fs::read_dir(&self.folds[fi].root)
+            .map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect())
+            .unwrap_or_default();
+        listed.retain(|n| crate::conf::good_name(n) && n != crate::conf::SHARED);
+        let seen_path = home().join("joined");
+        let first = !seen_path.exists();
+        let mut seen: BTreeSet<String> = fs::read_to_string(&seen_path).unwrap_or_default().lines().map(String::from).collect();
+        let fresh: Vec<String> = listed.iter().filter(|n| !seen.contains(*n)).cloned().collect();
+        if fresh.is_empty() && !first {
+            return;
+        }
+        seen.extend(listed.iter().cloned());
+        let text: String = seen.iter().map(|n| format!("{n}\n")).collect();
+        if let Err(e) = fs::write(&seen_path, text) {
+            return crate::log(&format!("cannot save the joined folders: {e}"));
+        }
+        if first {
+            return;
+        }
+        for name in fresh {
+            if self.folds.iter().any(|f| f.name == name) {
+                continue;
+            }
+            match &self.conf.new_folders {
+                Some(dir) => match crate::conf::add_folder(&name, &dir.join(&name)) {
+                    Ok(()) => crate::log(&format!("joined the new folder {name}: {}", dir.join(&name).display())),
+                    Err(e) => crate::log(&format!("cannot join the new folder {name}: {e}")),
+                },
+                None => crate::log(&format!("another device added the folder {name}; to sync it here: ferry add <path> {name}")),
+            }
+        }
+    }
+
     fn reset(&mut self) {
         self.inflight.clear();
         self.want.clear();
@@ -428,7 +504,7 @@ impl Client {
     /// so the kernel's queue does not overflow.
     fn wait(&mut self, d: Duration) {
         let end = Instant::now() + d;
-        while Instant::now() < end {
+        while Instant::now() < end && !self.restart {
             let ms = end.saturating_duration_since(Instant::now()).as_millis().min(i32::MAX as u128) as i32;
             let mut fds = [libc::pollfd { fd: self.watch.fd, events: libc::POLLIN, revents: 0 }];
             if unsafe { libc::poll(fds.as_mut_ptr(), 1, ms) } > 0 {
@@ -446,7 +522,11 @@ impl Client {
             }
         }
         for s in seen {
-            self.folds[s.folder].dirty.insert(s.path);
+            if s.folder == crate::watch::SETTINGS {
+                self.restart |= s.path == "config";
+            } else {
+                self.folds[s.folder].dirty.insert(s.path);
+            }
         }
         if self.deadline.is_none() && self.folds.iter().any(|f| !f.dirty.is_empty() || f.full) {
             self.deadline = Some(Instant::now() + Duration::from_millis(400));
@@ -484,6 +564,12 @@ impl Client {
             }
             if fds[1].revents & libc::POLLIN != 0 {
                 self.read_watch();
+            }
+            if self.restart {
+                return Ok(());
+            }
+            if self.check_join {
+                self.join_new();
             }
             let now = Instant::now();
             if let Some(p) = ping_sent {
@@ -668,6 +754,7 @@ impl Client {
                     f.ready = true;
                     f.full = true;
                 }
+                self.check_join |= f.name == crate::conf::SHARED;
             }
             "ok" => {
                 if let Some(r) = rec(&h, "rec") {
@@ -853,6 +940,7 @@ impl Client {
                 Ok(m) => {
                     f.state.insert(&path, fresh(&m));
                     crate::log(&format!("{}/{path}: from {}", f.name, r.device));
+                    self.check_join |= f.name == crate::conf::SHARED;
                 }
                 Err(e) => crate::log(&format!("{}/{path}: {e}", f.name)),
             }

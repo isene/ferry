@@ -278,3 +278,46 @@ fn a_device_with_one_folder_key_reads_that_folder_and_no_other() {
     lab.stop("c");
     until("c is down", &lab, || read(&devices).lines().nth(1).is_some_and(|l| l.starts_with("c down ")));
 }
+
+#[test]
+fn a_folder_added_on_one_device_is_joined_by_the_other() {
+    let mut lab = Lab::new("add");
+    lab.device("a");
+    // b makes new folders under its own place, by itself.
+    let home_b = lab.dir.join("b-home");
+    fs::create_dir_all(&home_b).unwrap();
+    fs::write(home_b.join("key"), KEY).unwrap();
+    let new_b = lab.dir.join("b-new");
+    fs::write(
+        home_b.join("config"),
+        format!(
+            "relay ws://127.0.0.1:{}/ferry\ntoken tok-b\ndevice b\nfolder notes {}\nnew_folders {}\n",
+            lab.port,
+            lab.files("b").display(),
+            new_b.display()
+        ),
+    )
+    .unwrap();
+    lab.start("b", &home_b, &[]);
+    until("b has looked at the folder list", &lab, || home_b.join("joined").exists());
+
+    let music_a = lab.dir.join("a-music");
+    let out = Command::new(env!("CARGO_BIN_EXE_ferry"))
+        .args(["add", music_a.to_str().unwrap(), "music"])
+        .env("FERRY_HOME", lab.dir.join("a-home"))
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{out:?}");
+    assert!(music_a.is_dir());
+    // a starts again with the new folder; b sees it in the list and joins it.
+    until("b joins music", &lab, || read(&home_b.join("config")).contains("folder music "));
+    fs::write(music_a.join("song.txt"), "la").unwrap();
+    until("song.txt reaches b", &lab, || read(&new_b.join("music/song.txt")) == "la");
+    // Adding it twice is refused.
+    let again = Command::new(env!("CARGO_BIN_EXE_ferry"))
+        .args(["add", music_a.to_str().unwrap(), "music"])
+        .env("FERRY_HOME", lab.dir.join("a-home"))
+        .output()
+        .unwrap();
+    assert!(!again.status.success());
+}
