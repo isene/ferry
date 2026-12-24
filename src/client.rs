@@ -277,6 +277,7 @@ fn walk(root: &Path, rel: &str, out: &mut Vec<String>) {
 struct Fold {
     name: String,
     root: PathBuf,
+    key: Key,
     fid: String,
     state: State,
     ready: bool,
@@ -297,7 +298,6 @@ const MAX_GETS: usize = 16;
 
 struct Client {
     conf: Conf,
-    key: Key,
     folds: Vec<Fold>,
     watch: Watch,
     inflight: HashMap<(usize, String), Op>,
@@ -321,10 +321,32 @@ fn take_pid() -> Result<(), String> {
     fs::write(&p, std::process::id().to_string()).map_err(|e| e.to_string())
 }
 
+/// A folder's key: its own file in ~/.ferry/keys, or made from ~/.ferry/key.
+/// A server that should read only some folders gets only their files.
+fn folder_key(name: &str) -> Result<Key, String> {
+    let own = home().join("keys").join(name);
+    if own.exists() {
+        return Key::load(&own);
+    }
+    let p = home().join("key");
+    let master = fs::read_to_string(&p).map_err(|_| format!("folder {name}: no key in {} or {}", own.display(), p.display()))?;
+    let secret = crate::crypt::folder_secret(&master, name).ok_or(format!("{}: not a ferry key", p.display()))?;
+    Key::from_hex(&secret).ok_or("bad key".into())
+}
+
+/// `ferry key <folder>`: print one folder's own key, for a device that
+/// should sync that folder and read no other. It goes in ~/.ferry/keys/<folder> there.
+pub fn print_key(name: Option<&String>) -> Result<(), String> {
+    let name = name.ok_or("usage: ferry key <folder>")?;
+    let p = home().join("key");
+    let master = fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
+    println!("{}", crate::crypt::folder_secret(&master, name).ok_or(format!("{}: not a ferry key", p.display()))?);
+    Ok(())
+}
+
 /// `ferry`: sync until stopped.
 pub fn run() -> Result<(), String> {
     let conf = Conf::load()?;
-    let key = Key::load(&home().join("key"))?;
     if conf.folders.is_empty() {
         return Err("no folders in the settings yet".into());
     }
@@ -340,11 +362,13 @@ pub fn run() -> Result<(), String> {
         watch.add_tree(i, root, "");
         let mut files = Vec::new();
         walk(root, "", &mut files);
+        let key = folder_key(name)?;
         let local = files.into_iter().map(|p| (key.file_id(name, &p), p)).collect();
         folds.push(Fold {
             name: name.clone(),
             root: root.clone(),
             fid: key.folder_id(name),
+            key,
             state: State::load(&state_path(name)),
             ready: false,
             full: false,
@@ -356,7 +380,6 @@ pub fn run() -> Result<(), String> {
     }
     let mut c = Client {
         conf,
-        key,
         folds,
         watch,
         inflight: HashMap::new(),
@@ -571,7 +594,7 @@ impl Client {
             return Ok(());
         }
         let f = &mut self.folds[fi];
-        let id = self.key.file_id(&f.name, rel);
+        let id = f.key.file_id(&f.name, rel);
         f.local.insert(id.clone(), rel.to_string());
         if self.inflight.contains_key(&(fi, id.clone())) {
             self.retry.insert((fi, rel.to_string()));
@@ -595,7 +618,7 @@ impl Client {
                         return Ok(());
                     }
                 };
-                let hmac = self.key.data_mac(&data);
+                let hmac = f.key.data_mac(&data);
                 if let Some(e) = f.state.files.get_mut(rel) {
                     if e.hmac == hmac {
                         e.size = size;
@@ -606,7 +629,7 @@ impl Client {
                 }
                 let base = f.state.files.get(rel).map(|e| e.version).unwrap_or(0);
                 let head = Head { path: rel.to_string(), mtime, mode: m.permissions().mode() & 0o7777 };
-                let blob = self.key.seal(&aad(&f.fid, &id), &plain(&head, &data));
+                let blob = f.key.seal(&aad(&f.fid, &id), &plain(&head, &data));
                 let fid = f.fid.clone();
                 send(ws, json!({"t": "put", "folder": fid, "file": id, "base": base, "hmac": hmac, "size": size}), &blob)?;
                 self.inflight.insert((fi, id), Op::Put { path: rel.to_string(), hmac, size, mtime });
@@ -675,7 +698,8 @@ impl Client {
             .retry
             .iter()
             .filter(|(fi, p)| {
-                let id = self.key.file_id(&self.folds[*fi].name, p);
+                let f = &self.folds[*fi];
+                let id = f.key.file_id(&f.name, p);
                 !self.inflight.contains_key(&(*fi, id))
             })
             .cloned()
@@ -734,7 +758,7 @@ impl Client {
         if let Some(path) = f.local.get(&r.file).cloned() {
             let full = f.root.join(&path);
             if let (Ok(m), Ok(d)) = (fs::symlink_metadata(&full), fs::read(&full)) {
-                if m.is_file() && self.key.data_mac(&d) == r.hmac {
+                if m.is_file() && f.key.data_mac(&d) == r.hmac {
                     let e = Entry { id: r.file, version: r.version, size: m.len(), mtime: mtime_ns(&m), hmac: r.hmac };
                     f.state.insert(&path, e);
                     return;
@@ -799,12 +823,12 @@ impl Client {
         }
         let f = &mut self.folds[fi];
         f.changed = true;
-        let Some(pl) = self.key.open(&aad(&f.fid, &r.file), payload) else {
+        let Some(pl) = f.key.open(&aad(&f.fid, &r.file), payload) else {
             crate::log(&format!("{}: a file from the relay does not open; is the key the same on every device?", f.name));
             return;
         };
         let Some((head, data)) = split_plain(&pl) else { return };
-        if !good_path(&head.path) || self.key.file_id(&f.name, &head.path) != r.file {
+        if !good_path(&head.path) || f.key.file_id(&f.name, &head.path) != r.file {
             crate::log(&format!("{}: a file from the relay has a bad name", f.name));
             return;
         }
@@ -839,7 +863,7 @@ impl Client {
             crate::log(&format!("{}/{path}: something else is there", f.name));
             return;
         }
-        if self.key.data_mac(&fs::read(&full).unwrap_or_default()) == r.hmac {
+        if f.key.data_mac(&fs::read(&full).unwrap_or_default()) == r.hmac {
             f.state.insert(&path, fresh(&m));
             return;
         }

@@ -112,6 +112,14 @@ impl Key {
     }
 }
 
+/// One folder's own key, made from the key `ferry init` made and the
+/// folder's name. A device given only this key opens that folder and no
+/// other, so a server can sync the folders it uses and read none else.
+pub fn folder_secret(master_hex: &str, name: &str) -> Option<String> {
+    let m: [u8; 32] = unhex(master_hex.trim())?.try_into().ok()?;
+    Some(hex(&mac_of(&m, &[b"ferry folder\0", name.as_bytes()])))
+}
+
 /// The key as made by `ferry init`, before it is split in two.
 pub struct Master([u8; 32]);
 
@@ -149,6 +157,19 @@ mod tests {
         assert_eq!(k.folder_id("notes").len(), 32);
         let other = Key::from_hex(&"cd".repeat(32)).unwrap();
         assert_ne!(k.data_mac(b"x"), other.data_mac(b"x"));
+    }
+
+    #[test]
+    fn each_folder_has_its_own_key() {
+        let m = "11".repeat(32);
+        let a = Key::from_hex(&folder_secret(&m, "notes").unwrap()).unwrap();
+        let b = Key::from_hex(&folder_secret(&m, "news").unwrap()).unwrap();
+        let sealed = a.seal("x", b"secret");
+        assert!(b.open("x", &sealed).is_none());
+        assert_eq!(a.open("x", &sealed).unwrap(), b"secret");
+        assert_ne!(a.folder_id("notes"), b.folder_id("notes"));
+        assert_eq!(folder_secret(&m, "notes"), folder_secret(&m, "notes"));
+        assert!(folder_secret("zz", "notes").is_none());
     }
 
     #[test]

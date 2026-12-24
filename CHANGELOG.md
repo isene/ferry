@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 (2026-12-25)
+
+- Each folder has its own key, made from the one key. `ferry key <folder>`
+  prints it, and a device with only `~/.ferry/keys/<folder>` syncs that folder
+  and can read no other. Files sealed by 0.1.0 do not open: upload again.
+- The relay writes `~/.ferry/devices`, who is up and when each device was last
+  seen, each time a device comes or goes.
+
 ## 0.1.0 (2026-12-25)
 
 - First version: the relay (`ferry relay`, `ferry token`) and the Linux

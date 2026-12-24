@@ -230,3 +230,51 @@ fn a_token_added_while_the_relay_runs_counts_at_once() {
     let d = lab.files("d");
     until("t.md reaches the new device d", &lab, || read(&d.join("t.md")) == "for d");
 }
+
+#[test]
+fn a_device_with_one_folder_key_reads_that_folder_and_no_other() {
+    let mut lab = Lab::new("keys");
+    // a has the full key and two folders.
+    let home_a = lab.dir.join("a-home");
+    fs::create_dir_all(&home_a).unwrap();
+    fs::write(home_a.join("key"), KEY).unwrap();
+    let (notes_a, secret_a) = (lab.files("a"), lab.files("a-secret"));
+    fs::write(
+        home_a.join("config"),
+        format!(
+            "relay ws://127.0.0.1:{}/ferry\ntoken tok-a\ndevice a\nfolder notes {}\nfolder secret {}\n",
+            lab.port,
+            notes_a.display(),
+            secret_a.display()
+        ),
+    )
+    .unwrap();
+    lab.start("a", &home_a, &[]);
+    fs::write(notes_a.join("x.md"), "shared").unwrap();
+    fs::write(secret_a.join("s.md"), "private").unwrap();
+
+    // c gets only the notes key, made by `ferry key notes` on a.
+    let out = Command::new(env!("CARGO_BIN_EXE_ferry")).args(["key", "notes"]).env("FERRY_HOME", &home_a).output().unwrap();
+    let notes_key = String::from_utf8(out.stdout).unwrap();
+    assert_eq!(notes_key.trim().len(), 64);
+    let home_c = lab.dir.join("c-home");
+    fs::create_dir_all(home_c.join("keys")).unwrap();
+    fs::write(home_c.join("keys/notes"), &notes_key).unwrap();
+    let notes_c = lab.files("c");
+    let conf = format!("relay ws://127.0.0.1:{}/ferry\ntoken tok-c\ndevice c\nfolder notes {}\n", lab.port, notes_c.display());
+    // Asked for the secret folder too, c refuses to start: it has no key for it.
+    fs::write(home_c.join("config"), format!("{conf}folder secret {}\n", lab.files("c-secret").display())).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_ferry")).env("FERRY_HOME", &home_c).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("folder secret: no key"), "{out:?}");
+
+    fs::write(home_c.join("config"), conf).unwrap();
+    lab.start("c", &home_c, &[]);
+    until("x.md reaches c", &lab, || read(&notes_c.join("x.md")) == "shared");
+    assert_eq!(names(&notes_c), vec!["x.md"]);
+
+    // The relay's devices file says who is online.
+    let devices = lab.dir.join("relay-home/devices");
+    until("a and c are up", &lab, || read(&devices) == "a up\nc up\n");
+    lab.stop("c");
+    until("c is down", &lab, || read(&devices).lines().nth(1).is_some_and(|l| l.starts_with("c down ")));
+}

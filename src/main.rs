@@ -8,6 +8,7 @@ ferry: folder sync through one relay you run
   ferry init           make the key and a settings file in ~/.ferry
   ferry                sync the folders in ~/.ferry/config until stopped
   ferry status         the folders and when each last changed
+  ferry key <folder>   print one folder's own key, for a device that may read only it
   ferry relay          run the relay (settings in ~/.ferry/relay)
   ferry token <name>   on the relay: add a device and print its token
 ";
@@ -18,6 +19,7 @@ fn main() {
         None | Some("run") => client::run(),
         Some("init") => conf::init(),
         Some("status") => client::status(),
+        Some("key") => client::print_key(args.get(1)),
         Some("relay") => relay::run(),
         Some("token") => relay::token(args.get(1)),
         Some("-v") | Some("--version") => {

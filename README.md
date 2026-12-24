@@ -5,7 +5,8 @@ so there is no device discovery, no port opening at home and no hole punching.
 
 - **Ciphered on the device.** Files leave a device sealed with
   XChaCha20-Poly1305. The relay stores sealed bytes under random-looking names;
-  it never sees a file name or a byte of content.
+  it never sees a file name or a byte of content. Each folder has its own key,
+  so a device can be given some folders and stay unable to read the rest.
 - **Nothing is lost.** A delete is a record, never a silent removal. The relay
   keeps old versions for 30 days, and a device moves a file another device
   deleted into `~/.ferry/trash/` first.
@@ -86,6 +87,18 @@ folder tasks ~/.tasks
 
 `ferry status` shows each folder with its file count and last change.
 
+### A device that may read only some folders
+
+A server that makes or uses the files of one folder needs that folder and no
+other. On a device with the full key, print the folder's own key and put it in
+`~/.ferry/keys/<folder>` on the server, with no `~/.ferry/key` there:
+
+```bash
+ferry key news | ssh alice@example.org 'umask 077; mkdir -p ~/.ferry/keys; cat > ~/.ferry/keys/news'
+```
+
+The server can then sync `news`; a folder it has no key for, it refuses.
+
 ## Settings on the relay
 
 `~/.ferry/relay`:
@@ -96,6 +109,10 @@ keep_days 30
 token 3f9c... laptop
 token 81ab... phone
 ```
+
+The relay writes `~/.ferry/devices` each time a device comes or goes, one line
+per device: `laptop up`, or `phone down 1766650000` with the time it was last
+seen. A program on the relay's host can read it to tell who is online.
 
 ## What is skipped
 

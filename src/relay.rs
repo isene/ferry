@@ -10,14 +10,14 @@ use crate::conf::{expand, home, private_dir, read_lines};
 use crate::crypt::{hex, random};
 use crate::proto::{good_id, n, pack, s, unpack, Rec};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::net::{TcpListener, TcpStream};
 use std::os::unix::io::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Error as WsError, Message};
 
@@ -163,9 +163,39 @@ struct Shared {
     folders: HashMap<String, Folder>,
     conns: HashMap<u64, Conn>,
     next: u64,
+    /// When each device was last connected, for the devices file.
+    seen: BTreeMap<String, i64>,
+}
+
+/// ~/.ferry/devices: one line per device, "laptop up" or "phone down
+/// <unix time last seen>", so a program on the relay's host can tell
+/// whether a device is online. Written only when a device comes or goes.
+fn devices_path() -> PathBuf {
+    home().join("devices")
 }
 
 impl Shared {
+    fn write_devices(&mut self) {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let up: HashSet<&String> = self.conns.values().map(|c| &c.device).collect();
+        for d in &up {
+            self.seen.insert((*d).clone(), now);
+        }
+        let mut out = String::new();
+        for (d, t) in &self.seen {
+            if up.contains(d) {
+                out.push_str(&format!("{d} up\n"));
+            } else {
+                out.push_str(&format!("{d} down {t}\n"));
+            }
+        }
+        let p = devices_path();
+        let tmp = p.with_extension("tmp");
+        if fs::write(&tmp, out).and_then(|_| fs::rename(&tmp, &p)).is_err() {
+            crate::log("relay: cannot write the devices file");
+        }
+    }
+
     fn folder(&mut self, fid: &str) -> Result<&mut Folder, String> {
         if !self.folders.contains_key(fid) {
             let f = Folder::open(self.store.join(fid))?;
@@ -290,6 +320,18 @@ pub fn run() -> Result<(), String> {
         folders: HashMap::new(),
         conns: HashMap::new(),
         next: 1,
+        seen: fs::read_to_string(devices_path())
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| {
+                let mut w = l.split_whitespace();
+                let d = w.next()?.to_string();
+                // A device that was up when the relay stopped was seen just now.
+                let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+                let t = if w.next()? == "down" { w.next()?.parse().ok()? } else { now };
+                Some((d, t))
+            })
+            .collect(),
     };
     for e in fs::read_dir(&rc.store).map_err(|e| e.to_string())?.flatten() {
         let name = e.file_name().to_string_lossy().into_owned();
@@ -358,6 +400,7 @@ fn serve(stream: TcpStream, shared: Arc<Mutex<Shared>>, tokens: &[(String, Strin
         g.next += 1;
         g.conns.insert(cid, Conn { device: device.clone(), wake: pipe[1], outbox: Vec::new(), subs: HashSet::new() });
         g.reply(cid, json!({"t": "welcome", "device": device}), &[]);
+        g.write_devices();
         cid
     };
     crate::log(&format!("{device} connected"));
@@ -365,7 +408,11 @@ fn serve(stream: TcpStream, shared: Arc<Mutex<Shared>>, tokens: &[(String, Strin
     ws.get_ref().set_read_timeout(None).map_err(|e| e.to_string())?;
     ws.get_ref().set_nonblocking(true).map_err(|e| e.to_string())?;
     let r = conn_loop(&mut ws, &shared, cid, sock, pipe[0]);
-    shared.lock().unwrap_or_else(|p| p.into_inner()).conns.remove(&cid);
+    {
+        let mut g = shared.lock().unwrap_or_else(|p| p.into_inner());
+        g.conns.remove(&cid);
+        g.write_devices();
+    }
     unsafe {
         libc::close(pipe[0]);
         libc::close(pipe[1]);
