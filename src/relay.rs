@@ -317,11 +317,15 @@ pub fn run() -> Result<(), String> {
             }
         });
     }
-    let tokens = Arc::new(rc.tokens);
     for stream in listener.incoming().flatten() {
         let s = shared.clone();
-        let t = tokens.clone();
         std::thread::spawn(move || {
+            // Read the tokens for each new connection, so `ferry token` and a
+            // deleted token line count at once, with no restart.
+            let t = match RelayConf::load() {
+                Ok(c) => c.tokens,
+                Err(e) => return crate::log(&format!("relay: {e}")),
+            };
             if let Err(e) = serve(stream, s, &t) {
                 crate::log(&format!("relay: {e}"));
             }

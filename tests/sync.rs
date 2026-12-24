@@ -216,3 +216,17 @@ fn the_relay_keeps_everything_over_a_restart() {
     let b = lab.files("b");
     until("k.md reaches b from the restarted relay", &lab, || read(&b.join("k.md")) == "kept");
 }
+
+#[test]
+fn a_token_added_while_the_relay_runs_counts_at_once() {
+    let mut lab = Lab::new("token");
+    lab.device("a");
+    let a = lab.files("a");
+    fs::write(a.join("t.md"), "for d").unwrap();
+    let relay = lab.dir.join("relay-home/relay");
+    let conf = read(&relay);
+    fs::write(&relay, conf + "token tok-d d\n").unwrap();
+    lab.device("d");
+    let d = lab.files("d");
+    until("t.md reaches the new device d", &lab, || read(&d.join("t.md")) == "for d");
+}
