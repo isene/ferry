@@ -18,14 +18,41 @@ so there is no device discovery, no port opening at home and no hole punching.
 
 ## Set up
 
-On the relay (any server with a web server in front for TLS):
+Everyone runs their own relay. Any small Linux server with a domain name will
+do: the relay needs little memory, and its disk holds your files plus 30 days
+of old versions.
+
+On the relay, put the `ferry-linux-*` binary from the releases in your PATH as
+`ferry`, then:
 
 ```bash
 ferry token laptop        # prints the laptop's token; one per device
+ferry token phone
 ferry relay               # listens on 127.0.0.1:7788
 ```
 
-Put the relay behind nginx, or any proxy that passes WebSockets:
+To start it at boot, a systemd unit such as `/etc/systemd/system/ferry.service`
+(change `User` to yours):
+
+```ini
+[Unit]
+Description=ferry relay
+After=network.target
+
+[Service]
+User=alice
+ExecStart=/usr/local/bin/ferry relay
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Then `systemctl enable --now ferry`. Without root, a crontab line does the
+same: `@reboot ferry relay >> ~/ferry-relay.log 2>&1`.
+
+Put the relay behind nginx with a TLS certificate (Let's Encrypt's `certbot`
+makes one), or behind any proxy that passes WebSockets:
 
 ```nginx
 location /ferry {
