@@ -1,0 +1,26 @@
+[package]
+name = "ferry"
+version = "0.1.0"
+edition = "2021"
+description = "Folder sync through one relay you run: files ciphered on the device, deletes kept, no polling"
+license = "Unlicense"
+repository = "https://github.com/isene/ferry"
+authors = ["Geir Isene <g@isene.com>"]
+
+[dependencies]
+tungstenite = { version = "0.24", default-features = false, features = ["handshake"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "0.26"
+chacha20poly1305 = "0.10"
+hmac = "0.12"
+sha2 = "0.10"
+getrandom = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true
+codegen-units = 1
