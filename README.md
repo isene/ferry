@@ -19,7 +19,7 @@ so there is no device discovery, no port opening at home and no hole punching.
 ## Set up
 
 Everyone runs their own relay. Any small Linux server with a domain name will
-do: the relay needs little memory, and its disk holds your files plus 30 days
+do: the relay needs little memory, and its disk keeps your files plus 30 days
 of old versions.
 
 On the relay, put the `ferry-linux-*` binary from the releases in your PATH as
