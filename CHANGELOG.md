@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.2 (2026-12-25)
+
+- A folder in the settings that is missing and was never synced here is made
+  empty and filled. One synced before and gone now (a drive not mounted) is
+  skipped with a log line, and the other folders sync as usual; before, ferry
+  stopped at start.
+- The log names each file sent and each delete sent, as it names arrivals.
+
 ## 0.3.1 (2026-12-25)
 
 - `ferry` started while another ferry runs shows the folders, as

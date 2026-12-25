@@ -321,3 +321,34 @@ fn a_folder_added_on_one_device_is_joined_by_the_other() {
         .unwrap();
     assert!(!again.status.success());
 }
+
+#[test]
+fn a_missing_folder_starts_empty_unless_it_was_synced_before() {
+    let mut lab = Lab::new("missing");
+    lab.device("a");
+    lab.device("b");
+    let (a, b) = (lab.files("a"), lab.files("b"));
+    fs::write(a.join("x.md"), "one").unwrap();
+    until("x.md reaches b", &lab, || read(&b.join("x.md")) == "one");
+    assert!(lab.log("a").contains("notes/x.md: sent"), "a logs the send");
+
+    // Never synced on c: ferry makes the folder and fills it.
+    let home = lab.dir.join("c-home");
+    let fresh = lab.dir.join("c-new/notes");
+    fs::create_dir_all(&home).unwrap();
+    fs::write(home.join("key"), KEY).unwrap();
+    let conf = format!("relay ws://127.0.0.1:{}/ferry\ntoken tok-c\ndevice c\nfolder notes {}\n", lab.port, fresh.display());
+    fs::write(home.join("config"), conf).unwrap();
+    lab.start("c", &home, &[]);
+    until("x.md reaches the new folder on c", &lab, || read(&fresh.join("x.md")) == "one");
+
+    // Synced on b and gone now: skipped, and nothing is deleted anywhere.
+    lab.stop("b");
+    fs::rename(&b, lab.dir.join("b-away")).unwrap();
+    lab.start("b", &lab.dir.join("b-home"), &[]);
+    until("b skips the missing folder", &lab, || lab.log("b").contains("is missing; skipped"));
+    std::thread::sleep(Duration::from_secs(2));
+    assert!(!b.exists(), "b does not make the folder again");
+    assert_eq!(read(&a.join("x.md")), "one", "a keeps its file");
+    assert_eq!(read(&fresh.join("x.md")), "one", "c keeps its file");
+}

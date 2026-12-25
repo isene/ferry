@@ -385,11 +385,18 @@ fn run_once() -> Result<(), String> {
     let mut folds = Vec::new();
     let mut watch = Watch::new()?;
     watch.add_settings(&home());
-    for (i, (name, root)) in conf.folders.iter().enumerate() {
-        if !root.is_dir() {
-            return Err(format!("folder {name}: {} is not a folder", root.display()));
+    for (name, root) in &conf.folders {
+        if !root.exists() && !state_path(name).exists() {
+            // Never synced here: start it empty.
+            fs::create_dir_all(root).map_err(|e| format!("folder {name}: {}: {e}", root.display()))?;
         }
-        watch.add_tree(i, root, "");
+        if !root.is_dir() {
+            // Synced before and gone now (a drive not mounted?): an empty
+            // folder would send a delete for every file, so leave it alone.
+            crate::log(&format!("folder {name}: {} is missing; skipped", root.display()));
+            continue;
+        }
+        watch.add_tree(folds.len(), root, "");
         let mut files = Vec::new();
         walk(root, "", &mut files);
         let key = folder_key(name)?;
@@ -866,9 +873,13 @@ impl Client {
         f.changed = true;
         match op {
             Some(Op::Put { path, hmac, size, mtime }) => {
+                crate::log(&format!("{}/{path}: sent", f.name));
                 f.state.insert(&path, Entry { id: r.file, version: r.version, size, mtime, hmac });
             }
-            Some(Op::Del { path }) => f.state.remove(&path),
+            Some(Op::Del { path }) => {
+                crate::log(&format!("{}/{path}: delete sent", f.name));
+                f.state.remove(&path)
+            }
             _ => {}
         }
     }
