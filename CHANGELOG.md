@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1 (2026-12-25)
+
+- `ferry` started while another ferry runs shows the folders, as
+  `ferry status` does, instead of an error. A launcher entry is then useful.
+
 ## 0.3.0 (2026-12-25)
 
 - `ferry add <path> [name]` adds a folder; a running ferry starts again by

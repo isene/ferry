@@ -1,7 +1,14 @@
 # ferry
 
-Folder sync through one relay you run. Every device talks only to the relay,
-so there is no device discovery, no port opening at home and no hole punching.
+<img src="img/ferry.svg" align="right" width="150">
+
+**Folder sync through one relay you run, sealed on each device.**
+
+![Rust](https://img.shields.io/badge/language-Rust-orange) ![Unlicense](https://img.shields.io/badge/license-Unlicense-green) ![Platform](https://img.shields.io/badge/platform-Linux-blue) ![Stay Amazing](https://img.shields.io/badge/Stay-Amazing-important) [![Energy class A](https://raw.githubusercontent.com/isene/grade/HEAD/badges/A.svg "Energy class A")](https://github.com/isene/grade#grades-measured)
+
+Every device talks only to the relay, so there is no device discovery, no port
+opening at home and no hole punching. Part of the
+[Fe₂O₃ Rust terminal suite](https://github.com/isene/fe2o3).
 
 - **Ciphered on the device.** Files leave a device sealed with
   XChaCha20-Poly1305. The relay stores sealed bytes under random-looking names;
@@ -85,7 +92,8 @@ folder notes ~/.notes
 folder tasks ~/.tasks
 ```
 
-`ferry status` shows each folder with its file count and last change.
+`ferry status` shows each folder with its file count and last change. So does
+`ferry` while another ferry already runs.
 
 ### Adding a folder
 

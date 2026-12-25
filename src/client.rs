@@ -313,16 +313,18 @@ struct Client {
     check_join: bool,
 }
 
-fn take_pid() -> Result<(), String> {
+/// Takes the pid file. Returns false when another ferry already runs.
+fn take_pid() -> Result<bool, String> {
     let p = home().join("pid");
     if let Ok(old) = fs::read_to_string(&p) {
         let old = old.trim();
         let alive = fs::read_to_string(format!("/proc/{old}/comm")).is_ok_and(|c| c.trim() == "ferry");
         if alive && old != std::process::id().to_string() {
-            return Err(format!("ferry is already running (pid {old})"));
+            return Ok(false);
         }
     }
-    fs::write(&p, std::process::id().to_string()).map_err(|e| e.to_string())
+    fs::write(&p, std::process::id().to_string()).map_err(|e| e.to_string())?;
+    Ok(true)
 }
 
 /// A folder's key: its own file in ~/.ferry/keys, or made from ~/.ferry/key.
@@ -349,8 +351,11 @@ pub fn print_key(name: Option<&String>) -> Result<(), String> {
 }
 
 /// `ferry`: sync until stopped, starting again when the settings change.
+/// With a ferry already running, it shows the folders instead.
 pub fn run() -> Result<(), String> {
-    take_pid()?;
+    if !take_pid()? {
+        return status();
+    }
     loop {
         run_once()?;
         crate::log("the settings changed: starting again");
@@ -1009,7 +1014,7 @@ pub fn status() -> Result<(), String> {
     let conf = Conf::load()?;
     let pid = fs::read_to_string(home().join("pid")).unwrap_or_default();
     let running = fs::read_to_string(format!("/proc/{}/comm", pid.trim())).is_ok_and(|c| c.trim() == "ferry");
-    println!("ferry {} is {}", env!("CARGO_PKG_VERSION"), if running { "running" } else { "not running" });
+    println!("ferry is {}", if running { "running" } else { "not running" });
     for (name, root) in &conf.folders {
         let p = state_path(name);
         let st = State::load(&p);

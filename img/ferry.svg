@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <radialGradient id="back" cx="50%" cy="45%" r="60%">
+      <stop offset="0%" style="stop-color:#23202b"/>
+      <stop offset="100%" style="stop-color:#0a0910"/>
+    </radialGradient>
+  </defs>
+  <circle cx="128" cy="128" r="124" fill="url(#back)"/>
+
+  <!-- a ferry with one sealed box of cargo, on the water between two shores -->
+  <g stroke-width="6" stroke-linejoin="round" fill="#191311">
+    <rect x="80" y="100" width="36" height="40" rx="5" stroke="#f74c00" stroke-opacity="0.7"/>
+    <path d="M54 140 H202 L180 176 H76 Z" stroke="#f74c00"/>
+  </g>
+  <rect x="126" y="88" width="54" height="52" rx="5" fill="#f74c00"/>
+  <path d="M126 112 H180" stroke="#191311" stroke-width="5"/>
+  <circle cx="153" cy="112" r="7" fill="#ffb066" stroke="#191311" stroke-width="4"/>
+  <g fill="none" stroke-linecap="round" stroke-width="8">
+    <path d="M44 196 q21 -12 42 0 t42 0 t42 0 t42 0" stroke="#ffb066"/>
+    <path d="M66 216 q21 -10 42 0 t42 0 t42 0" stroke="#f74c00" stroke-opacity="0.45"/>
+  </g>
+
+  <circle cx="128" cy="128" r="124" fill="none" stroke="#f74c00" stroke-width="3" stroke-opacity=".9"/>
+  <circle cx="128" cy="128" r="118" fill="none" stroke="#ffb066" stroke-width="1" stroke-opacity=".5"/>
+</svg>
